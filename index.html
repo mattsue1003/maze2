@@ -1,568 +1,978 @@
-import { useState, useEffect, useRef } from "react";
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>路徑規劃與空間推理 · 認知教案生成器</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--mc:#5063c4;--ms:#9b59b6}
+body{font-family:"Microsoft YaHei","PingFang TC","Hiragino Sans GB","Noto Sans TC",sans-serif;
+  background:linear-gradient(150deg,#f0f4ff 0%,#faf0ff 50%,#f0fff8 100%);min-height:100vh;padding:14px}
+.wrap{max-width:1080px;margin:0 auto}
 
-// ══════════════════════════════════════════════════
-// CONSTANTS
-// ══════════════════════════════════════════════════
-const F = '"Microsoft YaHei","PingFang TC","Hiragino Sans GB","Noto Sans TC",sans-serif';
-const WP_COLORS = ["#c0392b", "#2471a3", "#1e8449", "#7d3c98"];
-const CREDIT = "設計者：愛迪樂 鍾孟修 職能治療師";
+/* Header */
+.app-header{text-align:center;margin-bottom:22px;padding:0 8px}
+.app-emoji{font-size:40px;margin-bottom:4px}
+.app-title{font-size:clamp(18px,4vw,28px);font-weight:900;letter-spacing:-0.5px;
+  background:linear-gradient(135deg,var(--mc),var(--ms));-webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;background-clip:text}
+.app-sub{color:#8b7ec8;font-size:clamp(11px,2.5vw,13px);margin-top:4px}
+.app-credit{color:#a084c8;font-size:clamp(10px,2vw,12px);font-weight:700;margin-top:2px}
 
-// ══════════════════════════════════════════════════
-// MAZE GENERATION
-// ══════════════════════════════════════════════════
-function makeMaze(size, seed) {
-  let s = (((seed | 0) >>> 0) || 1);
-  const rng = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
-  const shuf = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  const grid = Array.from({ length: size }, () => Array.from({ length: size }, () => ({ N: true, E: true, S: true, W: true })));
-  const seen = Array.from({ length: size }, () => new Uint8Array(size));
-  const DIRS = [{ dr: -1, dc: 0, f: "N", b: "S" }, { dr: 0, dc: 1, f: "E", b: "W" }, { dr: 1, dc: 0, f: "S", b: "N" }, { dr: 0, dc: -1, f: "W", b: "E" }];
-  const stk = [[0, 0]]; seen[0][0] = 1;
-  while (stk.length) {
-    const [r, c] = stk[stk.length - 1];
-    const nbrs = shuf(DIRS.map(d => ({ ...d, nr: r + d.dr, nc: c + d.dc }))).filter(({ nr, nc }) => nr >= 0 && nr < size && nc >= 0 && nc < size && !seen[nr][nc]);
-    if (nbrs.length) { const { nr, nc, f, b } = nbrs[0]; grid[r][c][f] = false; grid[nr][nc][b] = false; seen[nr][nc] = 1; stk.push([nr, nc]); }
-    else stk.pop();
-  }
-  return grid;
-}
-
-function solveMaze(maze, size) {
-  const DIRS = [{ dr: -1, dc: 0, w: "N" }, { dr: 0, dc: 1, w: "E" }, { dr: 1, dc: 0, w: "S" }, { dr: 0, dc: -1, w: "W" }];
-  const prev = Array.from({ length: size }, () => Array(size).fill(null));
-  const vis = Array.from({ length: size }, () => new Uint8Array(size));
-  vis[0][0] = 1; const q = [[0, 0]];
-  while (q.length) {
-    const [r, c] = q.shift();
-    if (r === size - 1 && c === size - 1) break;
-    for (const { dr, dc, w } of DIRS) {
-      const nr = r + dr, nc = c + dc;
-      if (nr >= 0 && nr < size && nc >= 0 && nc < size && !vis[nr][nc] && !maze[r][c][w]) { vis[nr][nc] = 1; prev[nr][nc] = [r, c]; q.push([nr, nc]); }
-    }
-  }
-  const path = []; let cur = [size - 1, size - 1];
-  while (cur) { path.unshift(cur); cur = prev[cur[0]][cur[1]]; }
-  return path;
+/* Grid */
+.main-grid{display:grid;grid-template-columns:315px 1fr;gap:16px;align-items:start}
+@media(max-width:740px){
+  .main-grid{grid-template-columns:1fr}
+  .preview-panel{order:-1}
+  .settings-panel{order:1}
 }
 
-function pickPathCells(path, n, seed) {
-  let s = (((seed | 0) >>> 0) || 77);
-  const rng = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
-  const lo = Math.floor(path.length * 0.18), hi = Math.floor(path.length * 0.82);
-  const slice = path.slice(lo, hi);
-  if (slice.length < n) return slice;
-  const seg = slice.length / n;
-  return Array.from({ length: n }, (_, i) => { const b2 = Math.floor(i * seg + seg * 0.25); return slice[Math.min(b2 + Math.floor(rng() * seg * 0.5), slice.length - 1)]; });
-}
+/* Card */
+.card{background:#fff;border-radius:16px;padding:18px;
+  box-shadow:0 4px 24px rgba(80,80,160,.09);margin-bottom:12px}
 
-function pickOffPathCells(maze, path, size, n, seed) {
-  let s = (((seed | 0) >>> 0) || 99);
-  const rng = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
-  const ps = new Set(path.map(([r, c]) => r * size + c));
-  const off = [];
-  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-    if (!ps.has(r * size + c) && !(r === 0 && c === 0) && !(r === size - 1 && c === size - 1)) off.push([r, c]);
-  }
-  for (let i = off.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [off[i], off[j]] = [off[j], off[i]]; }
-  return off.slice(0, Math.min(n, off.length));
-}
+/* Section label */
+.sec-label{font-size:12px;color:#666;font-weight:700;margin-bottom:7px}
+.sec-title{font-size:15px;font-weight:800;color:#3d3d6b;margin-bottom:16px}
 
-// ══════════════════════════════════════════════════
-// DRAW HELPERS
-// ══════════════════════════════════════════════════
-function rrect(ctx, x, y, w, h, r) {
-  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-  ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-  ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-  ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
-}
-function drawStar5(ctx, cx, cy, R, fill) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) { const a = (i * Math.PI / 5) - Math.PI / 2, r = i % 2 === 0 ? R : R * 0.42; i === 0 ? ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r) : ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
-  ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,0.2)"; ctx.lineWidth = 1; ctx.stroke();
-}
-function drawBadge(ctx, cx, cy, r, text, bg, fg) {
-  ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "rgba(0,0,0,0.18)"; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = fg; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `bold ${Math.max(9, Math.floor(r * 1.1))}px ${F}`; ctx.fillText(text, cx, cy); ctx.textBaseline = "alphabetic";
-}
-function drawX(ctx, cx, cy, sz, color) {
-  ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.5, sz * 0.52); ctx.lineCap = "round";
-  const h = sz * 0.46;
-  ctx.beginPath(); ctx.moveTo(cx - h, cy - h); ctx.lineTo(cx + h, cy + h); ctx.moveTo(cx + h, cy - h); ctx.lineTo(cx - h, cy + h); ctx.stroke();
-}
-function rgba(hex, a) {
-  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r},${g},${b},${a})`;
-}
+/* Text input */
+input[type=text]{width:100%;padding:10px 13px;border-radius:9px;
+  border:1.5px solid #e0ddf5;font-size:13px;outline:none;
+  font-family:inherit;color:#333;transition:border-color .2s}
+input[type=text]:focus{border-color:var(--mc)}
 
-// ══════════════════════════════════════════════════
+/* Option row (mode / diff) */
+.opt-row{display:flex;align-items:center;gap:10px;padding:9px 12px;
+  border-radius:10px;margin-bottom:5px;cursor:pointer;
+  background:#f7f7f7;border:1.5px solid transparent;
+  transition:all .17s;min-height:44px;user-select:none}
+.opt-row.selected{background:color-mix(in srgb,var(--mc) 9%,white);border-color:var(--mc)}
+.opt-dot{width:16px;height:16px;border-radius:50%;border:2.5px solid #ccc;
+  background:#fff;flex-shrink:0;transition:all .17s}
+.opt-row.selected .opt-dot{background:var(--mc);border-color:var(--mc)}
+.opt-label{font-size:13px;color:#444;font-weight:400}
+.opt-row.selected .opt-label{color:var(--mc);font-weight:700}
+.opt-sub{font-size:10px;color:#999;margin-top:1px}
+.opt-tag{font-size:9px;padding:1px 5px;border-radius:10px;font-weight:700;
+  background:color-mix(in srgb,var(--mc) 15%,white);color:var(--mc);margin-left:4px}
+.opt-row.disabled{opacity:.38;cursor:not-allowed;pointer-events:none}
+.opt-row.disabled .opt-label{color:#aaa}
+.incompat-note{font-size:11px;color:#e67e22;background:#fff8f0;border:1px solid #f5cba7;
+  border-radius:8px;padding:8px 11px;margin-top:4px;line-height:1.5;display:none}
+.incompat-note.visible{display:block}
+
+/* Layout toggle */
+.layout-row{display:flex;gap:7px;margin-bottom:14px}
+.layout-btn{flex:1;padding:9px 4px;border-radius:10px;cursor:pointer;text-align:center;
+  background:#f7f7f7;border:1.5px solid transparent;transition:all .17s;user-select:none}
+.layout-btn.selected{background:color-mix(in srgb,var(--mc) 10%,white);border-color:var(--mc)}
+.layout-btn-label{font-size:12px;font-weight:700;color:#444}
+.layout-btn.selected .layout-btn-label{color:var(--mc)}
+.layout-btn-sub{font-size:9px;color:#999;margin-top:1px}
+
+/* Copies control */
+.copies-row{display:flex;align-items:center;gap:14px}
+.copies-btn{width:42px;height:42px;border-radius:50%;border:none;
+  background:color-mix(in srgb,var(--mc) 13%,white);color:var(--mc);
+  cursor:pointer;font-size:22px;font-weight:700;display:flex;align-items:center;
+  justify-content:center;transition:background .17s;font-family:inherit}
+.copies-btn:hover{background:color-mix(in srgb,var(--mc) 22%,white)}
+.copies-num{font-size:28px;font-weight:800;color:var(--mc);line-height:1}
+.copies-info{font-size:11px;color:#777;line-height:1.5}
+
+/* Legend */
+.legend-row{display:flex;flex-wrap:wrap;gap:8px}
+.legend-item{display:flex;align-items:center;gap:5px}
+.legend-dot{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;
+  justify-content:center;color:#fff;font-size:10px;font-weight:700;flex-shrink:0}
+
+/* Buttons */
+.btn{width:100%;padding:13px;border-radius:12px;font-size:14px;font-weight:700;
+  cursor:pointer;font-family:inherit;transition:all .2s;min-height:48px;border:none}
+.btn-outline{background:#fff;color:var(--mc);border:2px solid var(--mc)!important}
+.btn-outline:hover{background:var(--mc);color:#fff}
+.btn-primary{background:linear-gradient(135deg,var(--mc),var(--ms));color:#fff;
+  box-shadow:0 4px 16px color-mix(in srgb,var(--mc) 38%,transparent)}
+.btn-primary:hover{filter:brightness(1.07)}
+.btn-primary:disabled{background:#ccc;box-shadow:none;cursor:not-allowed;filter:none}
+.btn-mb{margin-bottom:8px}
+
+/* Preview panel */
+.preview-header{display:flex;justify-content:space-between;align-items:center;
+  margin-bottom:11px;flex-wrap:wrap;gap:6px}
+.preview-title{font-weight:800;font-size:15px;color:#3d3d6b}
+.page-tabs{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.page-tab{width:30px;height:30px;border-radius:8px;border:none;
+  background:color-mix(in srgb,var(--mc) 12%,white);color:var(--mc);
+  font-weight:700;cursor:pointer;font-size:13px;transition:all .17s}
+.page-tab.active{background:var(--mc);color:#fff}
+.page-tab-label{font-size:11px;color:#888}
+
+.canvas-wrap{border-radius:10px;overflow:hidden;border:1px solid #eee;
+  box-shadow:inset 0 2px 8px rgba(0,0,0,.03)}
+canvas{width:100%;display:block}
+
+.preview-footer{margin-top:9px;display:flex;justify-content:space-between;
+  align-items:center;flex-wrap:wrap;gap:6px}
+.preview-info{font-size:11px;color:#888}
+.mode-chips{display:flex;gap:4px;flex-wrap:wrap}
+.mode-chip{padding:3px 8px;border-radius:20px;font-size:10px;cursor:pointer;
+  font-weight:700;transition:all .17s;white-space:nowrap;border:none;font-family:inherit}
+
+/* Mobile toggle */
+.mobile-toggle{display:none;width:100%;padding:13px;border-radius:12px;
+  font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;
+  transition:all .2s;min-height:48px;margin-bottom:10px}
+.settings-body{display:block}
+@media(max-width:740px){
+  .mobile-toggle{display:block;background:var(--mc);color:#fff;border:none}
+  .settings-body.collapsed{display:none}
+  .action-btns{display:block!important}
+}
+.action-btns{display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Header -->
+  <div class="app-header">
+    <div class="app-emoji">🗺️</div>
+    <div class="app-title">路徑規劃與空間推理</div>
+    <div class="app-sub">認知教案生成器　｜　適合長輩與兒童通用</div>
+    <div class="app-credit">設計者：愛迪樂 鍾孟修 職能治療師</div>
+  </div>
+
+  <div class="main-grid">
+    <!-- Settings -->
+    <div class="settings-panel">
+      <button class="mobile-toggle" id="mobileToggle">▼ 展開設定選項</button>
+
+      <div class="settings-body" id="settingsBody">
+        <div class="card">
+          <div class="sec-title">⚙️ 教案設定</div>
+
+          <!-- Title -->
+          <div style="margin-bottom:15px">
+            <div class="sec-label">📝 教案標題</div>
+            <input type="text" id="titleInput" value="路徑規劃認知活動" placeholder="輸入教案名稱...">
+          </div>
+
+          <!-- Layout -->
+          <div style="margin-bottom:14px">
+            <div class="sec-label">📄 版面配置</div>
+            <div class="layout-row" id="layoutRow">
+              <div class="layout-btn selected" data-layout="single">
+                <div class="layout-btn-label">📄 單圖版</div>
+                <div class="layout-btn-sub">每頁1張迷宮</div>
+              </div>
+              <div class="layout-btn" data-layout="double">
+                <div class="layout-btn-label">📋 雙圖版</div>
+                <div class="layout-btn-sub">每頁2張迷宮</div>
+              </div>
+              <div class="layout-btn" data-layout="dualroute">
+                <div class="layout-btn-label">🔀 雙路線版</div>
+                <div class="layout-btn-sub">兩條路線並存</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode -->
+          <div style="margin-bottom:14px">
+            <div class="sec-label">🎮 玩法模式</div>
+            <div id="modeList"></div>
+            <div class="incompat-note" id="incompatNote">
+              ⚠️ 雙路線版只支援「經典路徑」與「逆向挑戰」，<br>其他模式會造成邏輯矛盾，已自動停用。
+            </div>
+          </div>
+
+          <!-- Difficulty -->
+          <div style="margin-bottom:14px">
+            <div class="sec-label">🎯 難易度</div>
+            <div id="diffList"></div>
+          </div>
+
+          <!-- Copies -->
+          <div>
+            <div class="sec-label">📋 列印份數　<span style="color:#bbb;font-weight:400">（最多10份）</span></div>
+            <div class="copies-row">
+              <button class="copies-btn" id="copiesDec">−</button>
+              <div>
+                <div class="copies-num" id="copiesNum">2</div>
+                <div style="font-size:10px;color:#aaa">份</div>
+              </div>
+              <button class="copies-btn" id="copiesInc">+</button>
+              <div class="copies-info" id="copiesInfo"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legend -->
+        <div class="card" style="padding:14px 18px">
+          <div class="sec-label">🔑 圖例說明</div>
+          <div class="legend-row" id="legendRow"></div>
+        </div>
+
+        <!-- Action buttons -->
+        <div class="action-btns">
+          <button class="btn btn-outline btn-mb" id="regenBtn">🔄 重新生成迷宮</button>
+          <button class="btn btn-primary" id="downloadBtn">📥 載入中...</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Preview -->
+    <div class="preview-panel">
+      <div class="card">
+        <div class="preview-header">
+          <div class="preview-title">👁️ 教案預覽</div>
+          <div class="page-tabs" id="pageTabs"></div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="previewCanvas"></canvas>
+        </div>
+        <div class="preview-footer">
+          <div class="preview-info" id="previewInfo"></div>
+          <div class="mode-chips" id="modeChips"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════
 // CONFIG
-// ══════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════
+const CREDIT = "設計者：愛迪樂 鍾孟修 職能治療師";
+const F = '"Microsoft YaHei","PingFang TC","Hiragino Sans GB","Noto Sans TC",sans-serif';
+const WPC = ["#c0392b","#2471a3","#1e8449","#7d3c98"];
+
 const MODES = {
-  classic:   { label: "🏃 經典路徑", shortLabel: "經典", tag: "基礎",    desc: "從起點走到終點",          primary: "#5063c4", secondary: "#9b59b6", instr: ["從綠色「起」點出發，找路抵達紅色「終」點。",    "只能上下左右移動，不可穿越牆壁。",        "⏱ 計時挑戰：看看你需要多少時間！"         ], rec: "心得感想：____________________________________" },
-  stars:     { label: "⭐ 收集星星", shortLabel: "星星", tag: "進階",    desc: "收集所有⭐再到終點",        primary: "#c87800", secondary: "#e74c3c", instr: ["從「起」點出發，收集路上所有 ⭐ 後抵達「終」點。", "只能上下左右移動，不可穿越牆壁。",        "⚠️ 必須收集完所有星星才算完成！"          ], rec: "⭐ 收集到幾顆：_____ / _____ 顆（滿分）" },
-  waypoints: { label: "🔢 順序路標", shortLabel: "路標", tag: "進階",    desc: "依①②③順序通過路標",       primary: "#0e7c64", secondary: "#27ae60", instr: ["從「起」點出發，依序通過①②③路標，最後到「終」點。", "只能上下左右移動，不可穿越牆壁。",      "⚠️ 必須按數字順序，不可跳過！"           ], rec: "通過路標：□①  □②  □③  全部完成：□" },
-  forbidden: { label: "🚫 禁忌地帶", shortLabel: "禁忌", tag: "高難度",  desc: "避開✖禁忌格走到終點",       primary: "#8b1a11", secondary: "#c0392b", instr: ["從「起」點出發，避開所有 ✖ 禁忌格子，抵達「終」點。", "只能上下左右移動，不可穿越牆壁。",    "⚠️ 踩到禁忌格就要從「起」點重新開始！"    ], rec: "重新開始次數：_____ 次  最終完成：□是  □否" },
-  reverse:   { label: "🔄 逆向挑戰", shortLabel: "逆向", tag: "高難度",  desc: "從終點逆向走回起點",         primary: "#5b2d8e", secondary: "#8e44ad", instr: ["從紅色「終」點出發，逆向找路回到綠色「起」點。",   "只能上下左右移動，不可穿越牆壁。",      "🧠 逆向思考更有挑戰性！加油！"           ], rec: "心得感想：____________________________________" },
+  classic:   {l:"🏃 經典路徑", sl:"經典", tag:"基礎",  desc:"從起點走到終點",          p:"#5063c4",s:"#9b59b6",
+    i:["從綠色「起」點出發，找路抵達紅色「終」點。","只能上下左右移動，不可穿越牆壁。","⏱ 計時挑戰：看看你需要多少時間！"],
+    r:"心得感想：____________________________________"},
+  stars:     {l:"⭐ 收集星星", sl:"星星", tag:"進階",  desc:"收集所有⭐再到終點",        p:"#c87800",s:"#e74c3c",
+    i:["從「起」點出發，收集路上所有 ⭐ 後抵達「終」點。","只能上下左右移動，不可穿越牆壁。","⚠️ 必須收集完所有星星才算完成！"],
+    r:"⭐ 收集到幾顆：_____ / _____ 顆（滿分）"},
+  waypoints: {l:"🔢 順序路標", sl:"路標", tag:"進階",  desc:"依①②③順序通過路標",       p:"#0e7c64",s:"#27ae60",
+    i:["從「起」點出發，依序通過①②③路標，最後到「終」點。","只能上下左右移動，不可穿越牆壁。","⚠️ 必須按數字順序，不可跳過！"],
+    r:"通過路標：□①  □②  □③  全部完成：□"},
+  forbidden: {l:"🚫 禁忌地帶", sl:"禁忌", tag:"高難度",desc:"避開✖禁忌格走到終點",       p:"#8b1a11",s:"#c0392b",
+    i:["從「起」點出發，避開所有 ✖ 禁忌格子，抵達「終」點。","只能上下左右移動，不可穿越牆壁。","⚠️ 踩到禁忌格就從「起」點重新開始！"],
+    r:"重新開始次數：_____ 次  最終完成：□是  □否"},
+  reverse:   {l:"🔄 逆向挑戰", sl:"逆向", tag:"高難度",desc:"從終點逆向走回起點",         p:"#5b2d8e",s:"#8e44ad",
+    i:["從紅色「終」點出發，逆向找路回到綠色「起」點。","只能上下左右移動，不可穿越牆壁。","🧠 逆向思考更有挑戰性！加油！"],
+    r:"心得感想：____________________________________"},
+  extreme:   {l:"🌪️ 極限挑戰", sl:"極限", tag:"最高難",desc:"路標＋禁忌格同時挑戰",      p:"#1a1a2e",s:"#c0392b",
+    i:["從「起」點依序通過路標①②③，同時避開所有 ✖ 禁忌格，最後到「終」點。","只能上下左右移動，不可穿越牆壁。","⚠️ 路標要按順序通過，踩禁忌格就重來！"],
+    r:"路標：□①  □②  □③  重試次數：_____  完成：□"},
 };
 
 const DIFFS = {
-  easy:   { size: 5, label: "初階 ⭐",   hint: "5×5格・入門" },
-  medium: { size: 7, label: "中階 ⭐⭐",  hint: "7×7格・挑戰" },
-  hard:   { size: 9, label: "進階 ⭐⭐⭐", hint: "9×9格・高難" },
+  easy:  {size:5, l:"初階 ⭐",   h:"5×5格・入門"},
+  medium:{size:7, l:"中階 ⭐⭐",  h:"7×7格・挑戰"},
+  hard:  {size:9, l:"進階 ⭐⭐⭐", h:"9×9格・高難"},
+  expert:{size:11,l:"專家 ⭐⭐⭐⭐",h:"11×11格・極難"},
 };
 
-// ══════════════════════════════════════════════════
-// SHARED MAZE DRAWING CORE
-// ══════════════════════════════════════════════════
-function drawMazeCore(ctx, { maze, size, mode, seed, mx, my, CELL }) {
-  const mw = size * CELL;
-  const R = Math.max(8, CELL * 0.27);
+// Modes compatible with dual-route layout
+const DUALROUTE_COMPAT = new Set(["classic", "reverse"]);
 
+// ═══════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════
+const ST = {
+  title:"路徑規劃認知活動", diff:"medium", mode:"classic",
+  layout:"single", copies:2, seed: rndSeed(),
+  mazes:[], previewIdx:0, pdfReady:false, settingsOpen:false,
+};
+
+function rndSeed(){ return (Math.random()*1e8)|0; }
+
+// ═══════════════════════════════════════════════════
+// MAZE ALGORITHMS
+// ═══════════════════════════════════════════════════
+function makeMaze(size, seed) {
+  let s = (((seed|0)>>>0)||1);
+  const rng=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296};
+  const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=0|rng()*(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+  const g=Array.from({length:size},()=>Array.from({length:size},()=>({N:1,E:1,S:1,W:1})));
+  const v=Array.from({length:size},()=>new Uint8Array(size));
+  const D=[{dr:-1,dc:0,f:"N",b:"S"},{dr:0,dc:1,f:"E",b:"W"},{dr:1,dc:0,f:"S",b:"N"},{dr:0,dc:-1,f:"W",b:"E"}];
+  const stk=[[0,0]]; v[0][0]=1;
+  while(stk.length){
+    const[r,c]=stk[stk.length-1];
+    const nb=shuf(D.map(d=>({...d,nr:r+d.dr,nc:c+d.dc}))).filter(({nr,nc})=>nr>=0&&nr<size&&nc>=0&&nc<size&&!v[nr][nc]);
+    if(nb.length){const{nr,nc,f,b}=nb[0];g[r][c][f]=0;g[nr][nc][b]=0;v[nr][nc]=1;stk.push([nr,nc])}
+    else stk.pop();
+  }
+  return g;
+}
+
+function solveMaze(maze, size) {
+  const D=[{dr:-1,dc:0,w:"N"},{dr:0,dc:1,w:"E"},{dr:1,dc:0,w:"S"},{dr:0,dc:-1,w:"W"}];
+  const prev=Array.from({length:size},()=>Array(size).fill(null));
+  const v=Array.from({length:size},()=>new Uint8Array(size));
+  v[0][0]=1;const q=[[0,0]];
+  while(q.length){
+    const[r,c]=q.shift();
+    if(r===size-1&&c===size-1)break;
+    for(const{dr,dc,w}of D){
+      const nr=r+dr,nc=c+dc;
+      if(nr>=0&&nr<size&&nc>=0&&nc<size&&!v[nr][nc]&&!maze[r][c][w]){v[nr][nc]=1;prev[nr][nc]=[r,c];q.push([nr,nc]);}
+    }
+  }
+  const path=[];let cur=[size-1,size-1];
+  while(cur){path.unshift(cur);cur=prev[cur[0]][cur[1]];}
+  return path;
+}
+
+function makeDoubleRouteMaze(size, seed) {
+  const maze = makeMaze(size, seed);
+  let s = ((seed^0xABCD)|1)>>>0;
+  const rng=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296};
+  const walls=[];
+  for(let r=0;r<size;r++) for(let c=0;c<size;c++){
+    if(r<size-1&&maze[r][c].S) walls.push([r,c,'S',r+1,c,'N']);
+    if(c<size-1&&maze[r][c].E) walls.push([r,c,'E',r,c+1,'W']);
+  }
+  for(let i=walls.length-1;i>0;i--){const j=0|rng()*(i+1);[walls[i],walls[j]]=[walls[j],walls[i]];}
+  const n = size<=5?3:size<=7?5:size<=9?7:9;
+  walls.slice(0,n).forEach(([r1,c1,d1,r2,c2,d2])=>{maze[r1][c1][d1]=0;maze[r2][c2][d2]=0;});
+  return maze;
+}
+
+function pickPath(path, n, seed) {
+  let s=((seed|0)>>>0)||77;
+  const rng=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296};
+  const lo=0|path.length*.18,hi=0|path.length*.82,sl=path.slice(lo,hi);
+  if(sl.length<n) return sl;
+  const seg=sl.length/n;
+  return Array.from({length:n},(_,i)=>sl[Math.min((0|i*seg+seg*.25)+(0|rng()*seg*.5),sl.length-1)]);
+}
+
+function pickOffPath(maze, path, size, n, seed) {
+  let s=((seed|0)>>>0)||99;
+  const rng=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296};
+  const ps=new Set(path.map(([r,c])=>r*size+c));
+  const off=[];
+  for(let r=0;r<size;r++) for(let c=0;c<size;c++){
+    if(!ps.has(r*size+c)&&!(r===0&&c===0)&&!(r===size-1&&c===size-1)) off.push([r,c]);
+  }
+  for(let i=off.length-1;i>0;i--){const j=0|rng()*(i+1);[off[i],off[j]]=[off[j],off[i]];}
+  return off.slice(0,Math.min(n,off.length));
+}
+
+// ═══════════════════════════════════════════════════
+// DRAW HELPERS
+// ═══════════════════════════════════════════════════
+function rrect(ctx,x,y,w,h,r){
+  ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.arcTo(x+w,y,x+w,y+r,r);
+  ctx.lineTo(x+w,y+h-r);ctx.arcTo(x+w,y+h,x+w-r,y+h,r);
+  ctx.lineTo(x+r,y+h);ctx.arcTo(x,y+h,x,y+h-r,r);
+  ctx.lineTo(x,y+r);ctx.arcTo(x,y,x+r,y,r);ctx.closePath();
+}
+function star5(ctx,cx,cy,R,fill){
+  ctx.beginPath();
+  for(let i=0;i<10;i++){const a=(i*Math.PI/5)-Math.PI/2,r=i%2===0?R:R*.42;
+    i===0?ctx.moveTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r):ctx.lineTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);}
+  ctx.closePath();ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle="rgba(0,0,0,.2)";ctx.lineWidth=1;ctx.stroke();
+}
+function badge(ctx,cx,cy,r,txt,bg,fg){
+  ctx.fillStyle=bg;ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle="rgba(0,0,0,.18)";ctx.lineWidth=1.5;ctx.stroke();
+  ctx.fillStyle=fg;ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font=`bold ${Math.max(9,0|r*1.1)}px ${F}`;ctx.fillText(txt,cx,cy);ctx.textBaseline="alphabetic";
+}
+function drawX(ctx,cx,cy,sz,color){
+  ctx.strokeStyle=color;ctx.lineWidth=Math.max(1.5,sz*.52);ctx.lineCap="round";
+  const h=sz*.46;ctx.beginPath();ctx.moveTo(cx-h,cy-h);ctx.lineTo(cx+h,cy+h);
+  ctx.moveTo(cx+h,cy-h);ctx.lineTo(cx-h,cy+h);ctx.stroke();
+}
+function rgba(hex,a){
+  const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);
+  return`rgba(${r},${g},${b},${a})`;
+}
+
+// ═══════════════════════════════════════════════════
+// DRAW MAZE CORE (shared between all layouts)
+// ═══════════════════════════════════════════════════
+function drawMaze(ctx, {maze, size, mode, seed, mx, my, CELL}) {
+  const mw=size*CELL, R=Math.max(8,CELL*.27);
   // Shadow + border
-  ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.09)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 3;
-  ctx.fillStyle = "#fff"; ctx.fillRect(mx - 3, my - 3, mw + 6, mw + 6); ctx.restore();
-  ctx.strokeStyle = "#dde"; ctx.lineWidth = 1; ctx.strokeRect(mx - 2, my - 2, mw + 4, mw + 4);
-
+  ctx.save();ctx.shadowColor="rgba(0,0,0,.09)";ctx.shadowBlur=14;ctx.shadowOffsetY=3;
+  ctx.fillStyle="#fff";ctx.fillRect(mx-3,my-3,mw+6,mw+6);ctx.restore();
+  ctx.strokeStyle="#dde";ctx.lineWidth=1;ctx.strokeRect(mx-2,my-2,mw+4,mw+4);
   // Walls
-  ctx.strokeStyle = "#1a2740"; ctx.lineWidth = Math.max(1.5, CELL * 0.115); ctx.lineCap = "square";
-  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
-    const bx = mx + c * CELL, by = my + r * CELL, cell = maze[r][c];
+  ctx.strokeStyle="#1a2740";ctx.lineWidth=Math.max(1.5,CELL*.11);ctx.lineCap="square";
+  for(let r=0;r<size;r++) for(let c=0;c<size;c++){
+    const bx=mx+c*CELL,by=my+r*CELL,cell=maze[r][c];
     ctx.beginPath();
-    if (cell.N) { ctx.moveTo(bx, by); ctx.lineTo(bx + CELL, by); }
-    if (cell.E) { ctx.moveTo(bx + CELL, by); ctx.lineTo(bx + CELL, by + CELL); }
-    if (cell.S) { ctx.moveTo(bx, by + CELL); ctx.lineTo(bx + CELL, by + CELL); }
-    if (cell.W) { ctx.moveTo(bx, by); ctx.lineTo(bx, by + CELL); }
+    if(cell.N){ctx.moveTo(bx,by);ctx.lineTo(bx+CELL,by);}
+    if(cell.E){ctx.moveTo(bx+CELL,by);ctx.lineTo(bx+CELL,by+CELL);}
+    if(cell.S){ctx.moveTo(bx,by+CELL);ctx.lineTo(bx+CELL,by+CELL);}
+    if(cell.W){ctx.moveTo(bx,by);ctx.lineTo(bx,by+CELL);}
     ctx.stroke();
   }
-
   // Overlays
-  const path = solveMaze(maze, size);
-
-  if (mode === "stars") {
-    const n = size <= 5 ? 2 : size <= 7 ? 3 : 4;
-    pickPathCells(path, n, seed).forEach(([r, c]) => {
-      const cx = mx + (c + 0.5) * CELL, cy = my + (r + 0.5) * CELL;
-      ctx.save(); ctx.globalAlpha = 0.2; ctx.fillStyle = "#f1c40f"; ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-      drawStar5(ctx, cx, cy, R, "#f1c40f");
+  const path=solveMaze(maze,size);
+  if(mode==="stars"){
+    const n=size<=5?2:size<=7?3:size<=9?4:5;
+    pickPath(path,n,seed).forEach(([r,c])=>{
+      const cx=mx+(c+.5)*CELL,cy=my+(r+.5)*CELL;
+      ctx.save();ctx.globalAlpha=.2;ctx.fillStyle="#f1c40f";ctx.beginPath();ctx.arc(cx,cy,R*1.35,0,Math.PI*2);ctx.fill();ctx.restore();
+      star5(ctx,cx,cy,R,"#f1c40f");
     });
   }
-  if (mode === "waypoints") {
-    const n = size <= 5 ? 2 : 3;
-    pickPathCells(path, n, seed).forEach(([r, c], i) => {
-      const cx = mx + (c + 0.5) * CELL, cy = my + (r + 0.5) * CELL;
-      ctx.save(); ctx.globalAlpha = 0.16; ctx.fillStyle = WP_COLORS[i]; ctx.beginPath(); ctx.arc(cx, cy, R * 1.45, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-      drawBadge(ctx, cx, cy, R * 1.1, `${i + 1}`, WP_COLORS[i], "#fff");
+  if(mode==="waypoints"){
+    const n=size<=5?2:3;
+    pickPath(path,n,seed).forEach(([r,c],i)=>{
+      const cx=mx+(c+.5)*CELL,cy=my+(r+.5)*CELL;
+      ctx.save();ctx.globalAlpha=.15;ctx.fillStyle=WPC[i];ctx.beginPath();ctx.arc(cx,cy,R*1.45,0,Math.PI*2);ctx.fill();ctx.restore();
+      badge(ctx,cx,cy,R*1.1,`${i+1}`,WPC[i],"#fff");
     });
   }
-  if (mode === "forbidden") {
-    const n = size <= 5 ? 3 : size <= 7 ? 5 : 8;
-    pickOffPathCells(maze, path, size, n, seed).forEach(([r, c]) => {
-      const cx = mx + (c + 0.5) * CELL, cy = my + (r + 0.5) * CELL;
-      ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = "#c0392b"; ctx.fillRect(mx + c * CELL + 1, my + r * CELL + 1, CELL - 2, CELL - 2); ctx.restore();
-      drawX(ctx, cx, cy, R, "#e74c3c");
+  if(mode==="forbidden"){
+    const n=size<=5?3:size<=7?5:size<=9?8:11;
+    pickOffPath(maze,path,size,n,seed).forEach(([r,c])=>{
+      const cx=mx+(c+.5)*CELL,cy=my+(r+.5)*CELL;
+      ctx.save();ctx.globalAlpha=.11;ctx.fillStyle="#c0392b";ctx.fillRect(mx+c*CELL+1,my+r*CELL+1,CELL-2,CELL-2);ctx.restore();
+      drawX(ctx,cx,cy,R,"#e74c3c");
     });
   }
-
-  // Start / End (reverse mode swaps them)
-  const isRev = mode === "reverse";
-  const [sc, ec] = isRev ? ["#c0392b", "#27ae60"] : ["#27ae60", "#c0392b"];
-  const [st, et] = isRev ? ["終", "起"] : ["起", "終"];
-  ctx.save(); ctx.globalAlpha = 0.1; ctx.fillStyle = sc; ctx.fillRect(mx, my, CELL, CELL); ctx.restore();
-  ctx.save(); ctx.globalAlpha = 0.1; ctx.fillStyle = ec; ctx.fillRect(mx + (size - 1) * CELL, my + (size - 1) * CELL, CELL, CELL); ctx.restore();
-  drawBadge(ctx, mx + CELL / 2, my + CELL / 2, R, st, sc, "#fff");
-  drawBadge(ctx, mx + (size - 0.5) * CELL, my + (size - 0.5) * CELL, R, et, ec, "#fff");
+  if(mode==="extreme"){
+    // waypoints on path
+    const wn=size<=5?2:3;
+    pickPath(path,wn,seed).forEach(([r,c],i)=>{
+      const cx=mx+(c+.5)*CELL,cy=my+(r+.5)*CELL;
+      ctx.save();ctx.globalAlpha=.15;ctx.fillStyle=WPC[i];ctx.beginPath();ctx.arc(cx,cy,R*1.45,0,Math.PI*2);ctx.fill();ctx.restore();
+      badge(ctx,cx,cy,R*1.05,`${i+1}`,WPC[i],"#fff");
+    });
+    // forbidden off path
+    const fn=size<=5?2:size<=7?4:size<=9?6:8;
+    pickOffPath(maze,path,size,fn,seed+999).forEach(([r,c])=>{
+      const cx=mx+(c+.5)*CELL,cy=my+(r+.5)*CELL;
+      ctx.save();ctx.globalAlpha=.11;ctx.fillStyle="#c0392b";ctx.fillRect(mx+c*CELL+1,my+r*CELL+1,CELL-2,CELL-2);ctx.restore();
+      drawX(ctx,cx,cy,R*.85,"#e74c3c");
+    });
+  }
+  // Start / End
+  const isRev=mode==="reverse";
+  const[sc,ec]= isRev?["#c0392b","#27ae60"]:["#27ae60","#c0392b"];
+  const[st,et]= isRev?["終","起"]:["起","終"];
+  ctx.save();ctx.globalAlpha=.1;ctx.fillStyle=sc;ctx.fillRect(mx,my,CELL,CELL);ctx.restore();
+  ctx.save();ctx.globalAlpha=.1;ctx.fillStyle=ec;ctx.fillRect(mx+(size-1)*CELL,my+(size-1)*CELL,CELL,CELL);ctx.restore();
+  badge(ctx,mx+CELL/2,my+CELL/2,R,st,sc,"#fff");
+  badge(ctx,mx+(size-.5)*CELL,my+(size-.5)*CELL,R,et,ec,"#fff");
 }
 
-// ══════════════════════════════════════════════════
-// SINGLE PAGE RENDERER
-// ══════════════════════════════════════════════════
-function renderSingle(canvas, { title, maze, size, mode, diffLabel, copyNum, total, seed }) {
-  const W = 794, H = 1123, M = 44;
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
-  const mi = MODES[mode];
+// ═══════════════════════════════════════════════════
+// WORKSHEET RENDERERS
+// ═══════════════════════════════════════════════════
+function drawHeader(ctx, W, mi, title, subtitle) {
+  const hg=ctx.createLinearGradient(0,0,W,0);hg.addColorStop(0,mi.p);hg.addColorStop(1,mi.s);
+  ctx.fillStyle=hg;ctx.fillRect(0,0,W,108);
+  ctx.save();ctx.globalAlpha=.1;ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.arc(W-55,14,95,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(44,100,62,0,Math.PI*2);ctx.fill();ctx.restore();
+  ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font=`bold 26px ${F}`;ctx.fillText(title,W/2,40);
+  ctx.font=`14px ${F}`;ctx.fillText(subtitle,W/2,78);
+  ctx.textBaseline="alphabetic";
+}
 
-  // Header
-  const hg = ctx.createLinearGradient(0, 0, W, 0); hg.addColorStop(0, mi.primary); hg.addColorStop(1, mi.secondary);
-  ctx.fillStyle = hg; ctx.fillRect(0, 0, W, 108);
-  ctx.save(); ctx.globalAlpha = 0.1; ctx.fillStyle = "#fff";
-  ctx.beginPath(); ctx.arc(W - 55, 14, 95, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(44, 100, 62, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `bold 26px ${F}`; ctx.fillText(title, W / 2, 40);
-  ctx.font = `14px ${F}`; ctx.fillText(`${mi.label}  ｜  ${diffLabel}  ｜  第 ${copyNum} 份 / 共 ${total} 份`, W / 2, 78);
-  ctx.textBaseline = "alphabetic";
+function renderSingle(canvas, {title, maze, size, mode, diffLabel, copyNum, total, seed}) {
+  const W=794,H=1123,M=44;
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,W,H);ctx.fillStyle="#fff";ctx.fillRect(0,0,W,H);
+  const mi=MODES[mode];
+  drawHeader(ctx,W,mi,title,`${mi.l}  ｜  ${diffLabel}  ｜  第 ${copyNum} 份 / 共 ${total} 份`);
 
   // Info row
-  let y = 128;
-  ctx.fillStyle = "#444"; ctx.textAlign = "left"; ctx.font = `14px ${F}`;
-  ctx.fillText("學員姓名：______________________________", M, y);
-  ctx.fillText("日期：__________________", 470, y);
-  ctx.strokeStyle = "#eee"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(M, y + 15); ctx.lineTo(W - M, y + 15); ctx.stroke();
+  let y=128;
+  ctx.fillStyle="#444";ctx.textAlign="left";ctx.font=`14px ${F}`;
+  ctx.fillText("學員姓名：______________________________",M,y);
+  ctx.fillText("日期：__________________",470,y);
+  ctx.strokeStyle="#eee";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,y+15);ctx.lineTo(W-M,y+15);ctx.stroke();
 
-  // Instructions
-  y = 158;
-  ctx.fillStyle = rgba(mi.primary, 0.06); rrect(ctx, M, y, W - M * 2, 80, 10); ctx.fill();
-  ctx.strokeStyle = rgba(mi.primary, 0.28); ctx.lineWidth = 1.5; rrect(ctx, M, y, W - M * 2, 80, 10); ctx.stroke();
-  ctx.fillStyle = mi.primary; ctx.font = `bold 13px ${F}`; ctx.fillText("📋 活動說明", M + 16, y + 20);
-  ctx.fillStyle = "#2c3e50"; ctx.font = `13px ${F}`; ctx.fillText(mi.instr[0], M + 16, y + 38); ctx.fillText(mi.instr[1], M + 16, y + 54);
-  ctx.fillStyle = "#888"; ctx.font = `12px ${F}`; ctx.fillText(mi.instr[2], M + 16, y + 71);
+  // Instruction box
+  y=158;
+  ctx.fillStyle=rgba(mi.p,.06);rrect(ctx,M,y,W-M*2,80,10);ctx.fill();
+  ctx.strokeStyle=rgba(mi.p,.28);ctx.lineWidth=1.5;rrect(ctx,M,y,W-M*2,80,10);ctx.stroke();
+  ctx.fillStyle=mi.p;ctx.font=`bold 13px ${F}`;ctx.fillText("📋 活動說明",M+16,y+20);
+  ctx.fillStyle="#2c3e50";ctx.font=`13px ${F}`;ctx.fillText(mi.i[0],M+16,y+38);ctx.fillText(mi.i[1],M+16,y+54);
+  ctx.fillStyle="#888";ctx.font=`12px ${F}`;ctx.fillText(mi.i[2],M+16,y+71);
 
   // Maze
-  y += 92;
-  const maxSide = Math.min(W - M * 2, H - y - 200);
-  const CELL = Math.max(14, Math.floor(maxSide / size));
-  const mw = size * CELL;
-  drawMazeCore(ctx, { maze, size, mode, seed, mx: (W - mw) / 2, my: y, CELL });
+  y+=92;
+  const maxSide=Math.min(W-M*2,H-y-200);
+  const CELL=Math.max(12,0|maxSide/size);
+  const mw=size*CELL;
+  drawMaze(ctx,{maze,size,mode,seed,mx:(W-mw)/2,my:y,CELL});
 
   // Record
-  const ry = y + mw + 18;
-  ctx.fillStyle = "#f9fafb"; rrect(ctx, M, ry, W - M * 2, 90, 10); ctx.fill();
-  ctx.strokeStyle = "#e4e4ee"; ctx.lineWidth = 1; rrect(ctx, M, ry, W - M * 2, 90, 10); ctx.stroke();
-  ctx.fillStyle = "#333"; ctx.font = `13px ${F}`; ctx.textAlign = "left";
-  ctx.fillText("🕐 完成時間：________ 分  ________ 秒", M + 16, ry + 22);
-  ctx.fillText("難易感受：□ 輕鬆  □ 剛好  □ 有挑戰  □ 很難", M + 16, ry + 44);
-  ctx.fillText(mi.rec, M + 16, ry + 68);
+  const ry=y+mw+18;
+  ctx.fillStyle="#f9fafb";rrect(ctx,M,ry,W-M*2,90,10);ctx.fill();
+  ctx.strokeStyle="#e4e4ee";ctx.lineWidth=1;rrect(ctx,M,ry,W-M*2,90,10);ctx.stroke();
+  ctx.fillStyle="#333";ctx.font=`13px ${F}`;ctx.textAlign="left";
+  ctx.fillText("🕐 完成時間：________ 分  ________ 秒",M+16,ry+22);
+  ctx.fillText("難易感受：□ 輕鬆  □ 剛好  □ 有挑戰  □ 很難",M+16,ry+44);
+  ctx.fillText(mi.r,M+16,ry+68);
 
-  ctx.fillStyle = "#bbb"; ctx.font = `10px Arial`; ctx.textAlign = "center";
-  ctx.fillText(`路徑規劃與空間推理　認知活動教案　${CREDIT}`, W / 2, H - 14);
+  ctx.fillStyle="#bbb";ctx.font=`10px Arial`;ctx.textAlign="center";
+  ctx.fillText(`路徑規劃與空間推理　認知活動教案　${CREDIT}`,W/2,H-14);
 }
 
-// ══════════════════════════════════════════════════
-// DOUBLE PAGE RENDERER (2 mazes per A4)
-// ══════════════════════════════════════════════════
-function renderDouble(canvas, { title, mazeA, mazeB, size, mode, diffLabel, numA, numB, total, seedA, seedB }) {
-  const W = 794, H = 1123, M = 36;
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
-  const mi = MODES[mode];
-
+function renderDouble(canvas, {title, mazeA, mazeB, size, mode, diffLabel, numA, numB, total, seedA, seedB}) {
+  const W=794,H=1123,M=36;
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,W,H);ctx.fillStyle="#fff";ctx.fillRect(0,0,W,H);
+  const mi=MODES[mode];
   // Compact header
-  const hg = ctx.createLinearGradient(0, 0, W, 0); hg.addColorStop(0, mi.primary); hg.addColorStop(1, mi.secondary);
-  ctx.fillStyle = hg; ctx.fillRect(0, 0, W, 62);
-  ctx.save(); ctx.globalAlpha = 0.1; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(W - 40, 10, 75, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `bold 20px ${F}`; ctx.fillText(title, W / 2, 24);
-  ctx.font = `12px ${F}`; ctx.fillText(`${mi.label}  ｜  ${diffLabel}  ｜  雙圖版`, W / 2, 48);
-  ctx.textBaseline = "alphabetic";
+  const hg=ctx.createLinearGradient(0,0,W,0);hg.addColorStop(0,mi.p);hg.addColorStop(1,mi.s);
+  ctx.fillStyle=hg;ctx.fillRect(0,0,W,62);
+  ctx.save();ctx.globalAlpha=.1;ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(W-40,10,75,0,Math.PI*2);ctx.fill();ctx.restore();
+  ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font=`bold 20px ${F}`;ctx.fillText(title,W/2,24);
+  ctx.font=`12px ${F}`;ctx.fillText(`${mi.l}  ｜  ${diffLabel}  ｜  雙圖版`,W/2,48);
+  ctx.textBaseline="alphabetic";
 
-  const footerH = 20;
-  const halfH = (H - 62 - footerH) / 2;
-
-  [[mazeA, numA, seedA], [mazeB, numB, seedB]].forEach(([maze, num, seed], idx) => {
-    if (!maze) return;
-    const baseY = 62 + idx * halfH;
-
-    // Dashed separator
-    if (idx === 1) {
-      ctx.save(); ctx.strokeStyle = rgba(mi.primary, 0.3); ctx.lineWidth = 1; ctx.setLineDash([8, 5]);
-      ctx.beginPath(); ctx.moveTo(M, baseY + 2); ctx.lineTo(W - M, baseY + 2); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+  const footerH=18, halfH=(H-62-footerH)/2;
+  [[mazeA,numA,seedA],[mazeB,numB,seedB]].forEach(([maze,num,seed],idx)=>{
+    if(!maze)return;
+    const baseY=62+idx*halfH;
+    if(idx===1){
+      ctx.save();ctx.strokeStyle=rgba(mi.p,.3);ctx.lineWidth=1;ctx.setLineDash([8,5]);
+      ctx.beginPath();ctx.moveTo(M,baseY+3);ctx.lineTo(W-M,baseY+3);ctx.stroke();ctx.setLineDash([]);ctx.restore();
     }
+    let y=baseY+(idx===0?8:16);
+    ctx.fillStyle="#444";ctx.textAlign="left";ctx.font=`12px ${F}`;
+    ctx.fillText(`第 ${num} 份`,M,y+12);
+    ctx.fillText("姓名：_________________________",M+52,y+12);
+    ctx.fillText("日期：___________",492,y+12);
+    y+=22;
+    ctx.fillStyle=rgba(mi.p,.05);rrect(ctx,M,y,W-M*2,30,6);ctx.fill();
+    ctx.strokeStyle=rgba(mi.p,.2);ctx.lineWidth=1;rrect(ctx,M,y,W-M*2,30,6);ctx.stroke();
+    ctx.fillStyle=mi.p;ctx.font=`bold 11px ${F}`;ctx.fillText("📋",M+10,y+12);
+    ctx.fillStyle="#333";ctx.font=`11px ${F}`;ctx.fillText(mi.i[0],M+26,y+12);
+    ctx.fillStyle="#888";ctx.font=`10px ${F}`;ctx.fillText(mi.i[2],M+10,y+25);
+    y+=38;
+    const availH=halfH-22-38-44;
+    const CELL=Math.max(11,0|Math.min(W-M*2,availH)/size);
+    const mw=size*CELL;
+    drawMaze(ctx,{maze,size,mode,seed,mx:(W-mw)/2,my:y,CELL});
+    const ry=y+mw+5;
+    ctx.fillStyle="#f8f8f8";rrect(ctx,M,ry,W-M*2,34,6);ctx.fill();
+    ctx.strokeStyle="#eee";ctx.lineWidth=1;rrect(ctx,M,ry,W-M*2,34,6);ctx.stroke();
+    ctx.fillStyle="#333";ctx.font=`11px ${F}`;ctx.textAlign="left";
+    ctx.fillText("完成時間：_____ 分 _____ 秒",M+12,ry+13);
+    ctx.fillText("感受：□輕鬆  □剛好  □挑戰  □很難",M+12,ry+27);
+  });
+  ctx.fillStyle="#bbb";ctx.font=`9px Arial`;ctx.textAlign="center";
+  ctx.fillText(`路徑規劃與空間推理　認知活動教案　${CREDIT}`,W/2,H-7);
+}
 
-    let y = baseY + (idx === 0 ? 8 : 14);
+function renderDualRoute(canvas, {title, maze, size, mode, diffLabel, copyNum, total, seed}) {
+  const W=794,H=1123,M=44;
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,W,H);ctx.fillStyle="#fff";ctx.fillRect(0,0,W,H);
+  const mi=MODES[mode];
+  // Special teal-blue header for dual-route
+  const hg=ctx.createLinearGradient(0,0,W,0);hg.addColorStop(0,"#0d47a1");hg.addColorStop(1,"#00838f");
+  ctx.fillStyle=hg;ctx.fillRect(0,0,W,108);
+  ctx.save();ctx.globalAlpha=.1;ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.arc(W-55,14,95,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(44,100,62,0,Math.PI*2);ctx.fill();ctx.restore();
 
-    // Mini info
-    ctx.fillStyle = "#444"; ctx.textAlign = "left"; ctx.font = `12px ${F}`;
-    ctx.fillText(`第 ${num} 份`, M, y + 12);
-    ctx.fillText("姓名：_________________________", M + 52, y + 12);
-    ctx.fillText("日期：___________", 492, y + 12);
-    y += 22;
+  // Badge "雙路線版"
+  ctx.fillStyle="rgba(255,255,255,.22)";rrect(ctx,M,18,80,22,11);ctx.fill();
+  ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.font=`bold 11px ${F}`;ctx.fillText("🔀 雙路線版",M+40,29);
 
-    // Mini instruction strip
-    ctx.fillStyle = rgba(mi.primary, 0.05); rrect(ctx, M, y, W - M * 2, 30, 6); ctx.fill();
-    ctx.strokeStyle = rgba(mi.primary, 0.2); ctx.lineWidth = 1; rrect(ctx, M, y, W - M * 2, 30, 6); ctx.stroke();
-    ctx.fillStyle = mi.primary; ctx.font = `bold 11px ${F}`; ctx.fillText("📋", M + 10, y + 12);
-    ctx.fillStyle = "#333"; ctx.font = `11px ${F}`; ctx.fillText(mi.instr[0], M + 26, y + 12);
-    ctx.fillStyle = "#888"; ctx.font = `10px ${F}`; ctx.fillText(mi.instr[2], M + 10, y + 25);
-    y += 38;
+  ctx.font=`bold 26px ${F}`;ctx.fillText(title,W/2,44);
+  ctx.font=`14px ${F}`;ctx.fillText(`${diffLabel}  ｜  第 ${copyNum} 份 / 共 ${total} 份`,W/2,78);
+  ctx.textBaseline="alphabetic";
 
-    // Maze
-    const availH = halfH - 22 - 38 - 46;
-    const maxSide = Math.min(W - M * 2, availH);
-    const CELL = Math.max(12, Math.floor(maxSide / size));
-    const mw = size * CELL;
-    drawMazeCore(ctx, { maze, size, mode, seed, mx: (W - mw) / 2, my: y, CELL });
+  // Info row
+  let y=128;
+  ctx.fillStyle="#444";ctx.textAlign="left";ctx.font=`14px ${F}`;
+  ctx.fillText("學員姓名：______________________________",M,y);
+  ctx.fillText("日期：__________________",470,y);
+  ctx.strokeStyle="#eee";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(M,y+15);ctx.lineTo(W-M,y+15);ctx.stroke();
 
-    // Mini record
-    const ry = y + mw + 6;
-    ctx.fillStyle = "#f8f8f8"; rrect(ctx, M, ry, W - M * 2, 34, 6); ctx.fill();
-    ctx.strokeStyle = "#eee"; ctx.lineWidth = 1; rrect(ctx, M, ry, W - M * 2, 34, 6); ctx.stroke();
-    ctx.fillStyle = "#333"; ctx.font = `11px ${F}`; ctx.textAlign = "left";
-    ctx.fillText("完成時間：_____ 分 _____ 秒", M + 12, ry + 13);
-    ctx.fillText("感受：□輕鬆  □剛好  □挑戰  □很難", M + 12, ry + 27);
+  // Instruction — adapts to classic vs reverse mode
+  y=158;
+  const isRevDR=(mode==="reverse");
+  const drFrom=isRevDR?"終":"起", drTo=isRevDR?"起":"終";
+  ctx.fillStyle="rgba(13,71,161,.07)";rrect(ctx,M,y,W-M*2,88,10);ctx.fill();
+  ctx.strokeStyle="rgba(13,71,161,.25)";ctx.lineWidth=1.5;rrect(ctx,M,y,W-M*2,88,10);ctx.stroke();
+  ctx.fillStyle="#0d47a1";ctx.font=`bold 13px ${F}`;
+  ctx.fillText(isRevDR?"📋 雙路線逆向挑戰說明":"📋 雙路線挑戰說明",M+16,y+20);
+  ctx.fillStyle="#2c3e50";ctx.font=`13px ${F}`;
+  ctx.fillText("這個迷宮有兩條以上路線，都能從「"+drFrom+"」點到達「"+drTo+"」點！",M+16,y+40);
+  ctx.fillText("請用 🔵 藍色筆畫出第一條路線，再用 🔴 紅色筆畫出第二條不同的路線。",M+16,y+58);
+  ctx.fillStyle="#888";ctx.font=`12px ${F}`;
+  ctx.fillText(isRevDR
+    ?"💡 職能治療提示：逆向雙路線！完成後討論兩條路線的長短與轉彎次數差異。"
+    :"💡 職能治療提示：完成後，和夥伴討論兩條路線哪條較短、轉彎次數各幾次？",M+16,y+78);
+
+  // Maze — pass actual mode so reverse correctly swaps 起/終 markers
+  y+=98;
+  const maxSide=Math.min(W-M*2,H-y-220);
+  const CELL=Math.max(14,0|maxSide/size);
+  const mw=size*CELL;
+  drawMaze(ctx,{maze,size,mode:mode,seed,mx:(W-mw)/2,my:y,CELL});
+
+  // Dual record boxes side by side
+  const ry=y+mw+18;
+  const bw=(W-M*2-12)/2;
+
+  // Blue box (route 1)
+  ctx.fillStyle="rgba(21,101,192,.06)";rrect(ctx,M,ry,bw,110,10);ctx.fill();
+  ctx.strokeStyle="rgba(21,101,192,.35)";ctx.lineWidth=1.5;rrect(ctx,M,ry,bw,110,10);ctx.stroke();
+  ctx.fillStyle="#1565c0";ctx.font=`bold 13px ${F}`;ctx.textAlign="left";
+  ctx.fillText("🔵 路線一記錄",M+14,ry+20);
+  ctx.fillStyle="#333";ctx.font=`12px ${F}`;
+  ctx.fillText("完成時間：_______ 分 _____ 秒",M+14,ry+40);
+  ctx.fillText("感受：□輕鬆 □適中 □困難",M+14,ry+58);
+  ctx.fillText("轉彎次數：_________ 次",M+14,ry+76);
+  ctx.fillText("完成：□是  □否",M+14,ry+96);
+
+  // Red box (route 2)
+  const rx2=M+bw+12;
+  ctx.fillStyle="rgba(192,57,43,.06)";rrect(ctx,rx2,ry,bw,110,10);ctx.fill();
+  ctx.strokeStyle="rgba(192,57,43,.35)";ctx.lineWidth=1.5;rrect(ctx,rx2,ry,bw,110,10);ctx.stroke();
+  ctx.fillStyle="#c0392b";ctx.font=`bold 13px ${F}`;
+  ctx.fillText("🔴 路線二記錄",rx2+14,ry+20);
+  ctx.fillStyle="#333";ctx.font=`12px ${F}`;
+  ctx.fillText("完成時間：_______ 分 _____ 秒",rx2+14,ry+40);
+  ctx.fillText("感受：□輕鬆 □適中 □困難",rx2+14,ry+58);
+  ctx.fillText("轉彎次數：_________ 次",rx2+14,ry+76);
+  ctx.fillText("完成：□是  □否",rx2+14,ry+96);
+
+  ctx.fillStyle="#bbb";ctx.font=`10px Arial`;ctx.textAlign="center";
+  ctx.fillText(`路徑規劃與空間推理　認知活動教案　${CREDIT}`,W/2,H-14);
+}
+
+// ═══════════════════════════════════════════════════
+// GENERATE & RENDER
+// ═══════════════════════════════════════════════════
+function generateMazes() {
+  const {size}=DIFFS[ST.diff];
+  const gen = ST.layout==="dualroute" ? makeDoubleRouteMaze : makeMaze;
+  ST.mazes = Array.from({length:ST.copies},(_,i)=>gen(size,ST.seed+i*7919));
+  ST.previewIdx=0;
+}
+
+function renderPreview() {
+  const canvas=document.getElementById("previewCanvas");
+  const {size,l:diffLabel}=DIFFS[ST.diff];
+  // Bug fix: guard against stale mazes with mismatched size
+  if(!ST.mazes.length||!ST.mazes[0]||ST.mazes[0].length!==size) return;
+
+  const{layout,mode,copies,title,seed,previewIdx}=ST;
+
+  if(layout==="single"){
+    const idx=Math.min(previewIdx,ST.mazes.length-1);
+    const maze=ST.mazes[idx];
+    if(!maze||maze.length!==size)return;
+    renderSingle(canvas,{title,maze,size,mode,diffLabel,copyNum:idx+1,total:copies,seed:seed+idx*7919});
+  } else if(layout==="double"){
+    const pages=Math.ceil(copies/2);
+    const pg=Math.min(previewIdx,pages-1);
+    const iA=pg*2,iB=pg*2+1;
+    const mazeA=ST.mazes[iA];
+    if(!mazeA||mazeA.length!==size)return;
+    renderDouble(canvas,{title,mazeA,mazeB:ST.mazes[iB]||null,size,mode,diffLabel,numA:iA+1,numB:iB+1,total:copies,seedA:seed+iA*7919,seedB:seed+iB*7919});
+  } else { // dualroute
+    const idx=Math.min(previewIdx,ST.mazes.length-1);
+    const maze=ST.mazes[idx];
+    if(!maze||maze.length!==size)return;
+    renderDualRoute(canvas,{title,maze,size,mode,diffLabel,copyNum:idx+1,total:copies,seed:seed+idx*7919});
+  }
+}
+
+function totalPages(){
+  return ST.layout==="double"?Math.ceil(ST.copies/2):ST.copies;
+}
+
+// ═══════════════════════════════════════════════════
+// UI BUILDERS
+// ═══════════════════════════════════════════════════
+function updateCSSVars(){
+  const mi=MODES[ST.mode];
+  document.documentElement.style.setProperty("--mc",mi.p);
+  document.documentElement.style.setProperty("--ms",mi.s);
+}
+
+function buildModeList(){
+  const el=document.getElementById("modeList");
+  el.innerHTML="";
+  const isDual = ST.layout==="dualroute";
+  Object.entries(MODES).forEach(([key,mi])=>{
+    const isIncompat = isDual && !DUALROUTE_COMPAT.has(key);
+    const d=document.createElement("div");
+    d.className="opt-row"+(ST.mode===key?" selected":"")+(isIncompat?" disabled":"");
+    d.dataset.mode=key;
+    const tagHtml = isIncompat
+      ? `<span class="opt-tag" style="background:#fdecea;color:#c0392b">不相容</span>`
+      : `<span class="opt-tag">${mi.tag}</span>`;
+    d.innerHTML=`<div class="opt-dot"></div><div style="flex:1">
+      <div class="opt-label">${mi.l}${tagHtml}</div>
+      <div class="opt-sub">${mi.desc}</div></div>`;
+    if(!isIncompat){
+      d.addEventListener("click",()=>{ST.mode=key;updateAll();});
+    }
+    el.appendChild(d);
+  });
+  // Show/hide incompatibility note
+  const note=document.getElementById("incompatNote");
+  note.classList.toggle("visible", isDual);
+}
+
+function buildDiffList(){
+  const el=document.getElementById("diffList");
+  el.innerHTML="";
+  Object.entries(DIFFS).forEach(([key,di])=>{
+    const d=document.createElement("div");
+    d.className="opt-row"+(ST.diff===key?" selected":"");
+    d.dataset.diff=key;
+    d.innerHTML=`<div class="opt-dot"></div><div>
+      <div class="opt-label">${di.l}</div>
+      <div class="opt-sub">${di.h}</div></div>`;
+    d.addEventListener("click",()=>{
+      ST.diff=key;ST.previewIdx=0;
+      generateMazes(); // regenerate with new size immediately
+      updateAll();
+    });
+    el.appendChild(d);
+  });
+}
+
+function buildLayoutBtns(){
+  document.querySelectorAll(".layout-btn").forEach(btn=>{
+    btn.classList.toggle("selected",btn.dataset.layout===ST.layout);
+    btn.onclick=()=>{
+      ST.layout=btn.dataset.layout;
+      ST.previewIdx=0;
+      // Auto-switch to classic if current mode is incompatible with dualroute
+      if(ST.layout==="dualroute" && !DUALROUTE_COMPAT.has(ST.mode)){
+        ST.mode="classic";
+      }
+      updateAll();
+    };
+  });
+}
+
+function buildPageTabs(){
+  const el=document.getElementById("pageTabs");
+  el.innerHTML="";
+  const tp=totalPages();
+  if(tp<=1)return;
+  const lbl=document.createElement("span");
+  lbl.className="page-tab-label";lbl.textContent="第";el.appendChild(lbl);
+  for(let i=0;i<tp;i++){
+    const b=document.createElement("button");
+    b.className="page-tab"+(ST.previewIdx===i?" active":"");
+    b.textContent=i+1;
+    b.addEventListener("click",()=>{ST.previewIdx=i;updateUI();renderPreview();});
+    el.appendChild(b);
+  }
+  const lbl2=document.createElement("span");lbl2.className="page-tab-label";lbl2.textContent="頁";el.appendChild(lbl2);
+}
+
+function buildLegend(){
+  const el=document.getElementById("legendRow");
+  el.innerHTML="";
+  const mi=MODES[ST.mode];
+  const items=[
+    {bg:ST.mode==="reverse"?"#c0392b":"#27ae60",txt:ST.mode==="reverse"?"終":"起",lbl:"起始點"},
+    {bg:ST.mode==="reverse"?"#27ae60":"#c0392b",txt:ST.mode==="reverse"?"起":"終",lbl:"終點"},
+    ...(ST.mode==="stars"?[{star:true,lbl:"要收集的星星"}]:[]),
+    ...((ST.mode==="waypoints"||ST.mode==="extreme")?[{bg:WPC[0],txt:"①",lbl:"依序路標"}]:[]),
+    ...((ST.mode==="forbidden"||ST.mode==="extreme")?[{cross:true,lbl:"禁忌格（不可踩）"}]:[]),
+  ];
+  items.forEach(item=>{
+    const d=document.createElement("div");d.className="legend-item";
+    if(item.star){
+      d.innerHTML=`<svg width="20" height="20" viewBox="-12 -12 24 24"><polygon points="${
+        Array.from({length:10},(_,j)=>{const a=(j*Math.PI/5)-Math.PI/2,r=j%2===0?10:4.2;return`${Math.cos(a)*r},${Math.sin(a)*r}`}).join(" ")
+      }" fill="#f1c40f" stroke="rgba(0,0,0,.2)" stroke-width="0.8"/></svg><span style="font-size:11px;color:#555">${item.lbl}</span>`;
+    } else if(item.cross){
+      d.innerHTML=`<div style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;color:#e74c3c;font-size:18px;font-weight:700">✖</div><span style="font-size:11px;color:#555">${item.lbl}</span>`;
+    } else {
+      d.innerHTML=`<div class="legend-dot" style="background:${item.bg}">${item.txt}</div><span style="font-size:11px;color:#555">${item.lbl}</span>`;
+    }
+    el.appendChild(d);
+  });
+}
+
+function buildModeChips(){
+  const el=document.getElementById("modeChips");
+  el.innerHTML="";
+  const isDual = ST.layout==="dualroute";
+  Object.entries(MODES).forEach(([key,mi])=>{
+    const isIncompat = isDual && !DUALROUTE_COMPAT.has(key);
+    const b=document.createElement("button");
+    b.className="mode-chip";
+    b.textContent=mi.l;
+    b.style.background=ST.mode===key?mi.p:rgba(mi.p,.12);
+    b.style.color=ST.mode===key?"#fff":mi.p;
+    if(isIncompat){b.style.opacity=".35";b.style.cursor="not-allowed";}
+    else{b.addEventListener("click",()=>{ST.mode=key;updateAll();});}
+    el.appendChild(b);
+  });
+}
+
+function updateCopiesInfo(){
+  const tp=totalPages();
+  const perPage=ST.layout==="double"?"每頁2人":"每頁1人";
+  document.getElementById("copiesNum").textContent=ST.copies;
+  document.getElementById("copiesInfo").innerHTML=`→ <strong>${tp}</strong> 頁 PDF<br><span style="color:#aaa">${perPage}</span>`;
+}
+
+function updateDownloadBtn(){
+  const btn=document.getElementById("downloadBtn");
+  if(!ST.pdfReady){btn.textContent="⏳ 載入中...";btn.disabled=true;return;}
+  btn.disabled=false;
+  btn.textContent=`📥 下載 PDF（${totalPages()} 頁）`;
+}
+
+function updatePreviewInfo(){
+  const di=DIFFS[ST.diff];
+  const extra=ST.layout==="double"?`雙圖版 ${totalPages()} 頁`:"每份迷宮各不相同";
+  document.getElementById("previewInfo").textContent=`📐 ${di.h}　｜　${extra}`;
+}
+
+function updateAll(){
+  updateCSSVars();
+  buildModeList();
+  buildDiffList();
+  buildLayoutBtns();
+  buildLegend();
+  buildModeChips();
+  buildPageTabs();
+  updateCopiesInfo();
+  updateDownloadBtn();
+  updatePreviewInfo();
+  renderPreview();
+}
+
+function updateUI(){
+  updateCSSVars();
+  buildModeList();
+  buildDiffList();
+  buildLayoutBtns();
+  buildLegend();
+  buildModeChips();
+  buildPageTabs();
+  updateCopiesInfo();
+  updateDownloadBtn();
+  updatePreviewInfo();
+}
+
+// ═══════════════════════════════════════════════════
+// PDF DOWNLOAD
+// ═══════════════════════════════════════════════════
+async function downloadPDF(){
+  if(!ST.pdfReady||!ST.mazes.length)return;
+  const btn=document.getElementById("downloadBtn");
+  btn.disabled=true;btn.textContent="⏳ 生成中...";
+  await new Promise(r=>setTimeout(r,50));
+  try{
+    const{jsPDF}=window.jspdf;
+    const doc=new jsPDF({unit:"mm",format:"a4"});
+    const{size,l:diffLabel}=DIFFS[ST.diff];
+    const{layout,mode,copies,title,seed}=ST;
+    const mi=MODES[mode];
+
+    if(layout==="single"){
+      ST.mazes.forEach((maze,i)=>{
+        if(i>0)doc.addPage();
+        const c=document.createElement("canvas");
+        renderSingle(c,{title,maze,size,mode,diffLabel,copyNum:i+1,total:copies,seed:seed+i*7919});
+        doc.addImage(c.toDataURL("image/jpeg",.95),"JPEG",0,0,210,297);
+      });
+    } else if(layout==="double"){
+      for(let p=0;p<totalPages();p++){
+        if(p>0)doc.addPage();
+        const iA=p*2,iB=p*2+1;
+        const c=document.createElement("canvas");
+        renderDouble(c,{title,mazeA:ST.mazes[iA],mazeB:ST.mazes[iB]||null,size,mode,diffLabel,numA:iA+1,numB:iB+1,total:copies,seedA:seed+iA*7919,seedB:seed+iB*7919});
+        doc.addImage(c.toDataURL("image/jpeg",.95),"JPEG",0,0,210,297);
+      }
+    } else {
+      ST.mazes.forEach((maze,i)=>{
+        if(i>0)doc.addPage();
+        const c=document.createElement("canvas");
+        renderDualRoute(c,{title,maze,size,mode,diffLabel,copyNum:i+1,total:copies,seed:seed+i*7919});
+        doc.addImage(c.toDataURL("image/jpeg",.95),"JPEG",0,0,210,297);
+      });
+    }
+    const mi2=MODES[mode];
+    const layoutLabel=layout==="double"?"雙圖_":layout==="dualroute"?"雙路線_":"";
+    doc.save(`${title}_${mi2.sl}_${layoutLabel}${copies}份.pdf`);
+  }finally{
+    updateDownloadBtn();
+  }
+}
+
+// ═══════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════
+document.addEventListener("DOMContentLoaded",()=>{
+  // Title input
+  document.getElementById("titleInput").addEventListener("input",e=>{ST.title=e.target.value;renderPreview();});
+
+  // Copies
+  document.getElementById("copiesDec").addEventListener("click",()=>{
+    if(ST.copies>1){ST.copies--;if(ST.previewIdx>=totalPages())ST.previewIdx=totalPages()-1;updateAll();}
+  });
+  document.getElementById("copiesInc").addEventListener("click",()=>{
+    if(ST.copies<10){ST.copies++;updateAll();}
   });
 
-  ctx.fillStyle = "#bbb"; ctx.font = `9px Arial`; ctx.textAlign = "center";
-  ctx.fillText(`路徑規劃與空間推理　認知活動教案　${CREDIT}`, W / 2, H - 7);
-}
+  // Regen
+  document.getElementById("regenBtn").addEventListener("click",()=>{
+    ST.seed=rndSeed();generateMazes();updateAll();
+  });
 
-// ══════════════════════════════════════════════════
-// APP
-// ══════════════════════════════════════════════════
-export default function App() {
-  const [title, setTitle]     = useState("路徑規劃認知活動");
-  const [diff, setDiff]       = useState("medium");
-  const [mode, setMode]       = useState("classic");
-  const [layout, setLayout]   = useState("single");
-  const [copies, setCopies]   = useState(2);
-  const [seed, setSeed]       = useState(() => (Math.random() * 1e8) | 0);
-  const [mazes, setMazes]     = useState([]);
-  const [pdfReady, setPdf]    = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [previewIdx, setPrev] = useState(0);
-  const [settingsOpen, setSO] = useState(true);
-  const [winW, setWinW]       = useState(() => window.innerWidth);
-  const canvasRef = useRef(null);
-  const isMobile = winW < 720;
+  // Download
+  document.getElementById("downloadBtn").addEventListener("click",downloadPDF);
 
-  useEffect(() => {
-    const h = () => setWinW(window.innerWidth);
-    window.addEventListener("resize", h);
-    return () => window.removeEventListener("resize", h);
-  }, []);
+  // Mobile toggle
+  const toggle=document.getElementById("mobileToggle");
+  const body=document.getElementById("settingsBody");
+  toggle.addEventListener("click",()=>{
+    ST.settingsOpen=!ST.settingsOpen;
+    body.classList.toggle("collapsed",!ST.settingsOpen);
+    toggle.textContent=ST.settingsOpen?"▲ 收起設定選項":"▼ 展開設定選項";
+  });
+  // On mobile: start collapsed
+  if(window.innerWidth<740){body.classList.add("collapsed");ST.settingsOpen=false;}
 
-  useEffect(() => {
-    if (window.jspdf) { setPdf(true); return; }
-    const s = document.createElement("script");
-    s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
-    s.onload = () => setPdf(true); document.head.appendChild(s);
-  }, []);
+  // jsPDF ready check
+  const checkPDF=setInterval(()=>{
+    if(window.jspdf){ST.pdfReady=true;clearInterval(checkPDF);updateDownloadBtn();}
+  },200);
 
-  // Always generate `copies` mazes; layout only affects how they're displayed
-  useEffect(() => {
-    const { size } = DIFFS[diff];
-    setMazes(Array.from({ length: copies }, (_, i) => makeMaze(size, seed + i * 7919)));
-    setPrev(0);
-  }, [diff, copies, seed]);
+  // Initial generate & render
+  generateMazes();
+  updateAll();
 
-  // Render preview — BUG FIX: guard size mismatch so stale mazes never render with wrong grid
-  useEffect(() => {
-    if (!mazes.length || !canvasRef.current) return;
-    const { size, label } = DIFFS[diff];
-    if (mazes[0].length !== size) return;                    // ← key fix
-
-    if (layout === "single") {
-      const idx = Math.min(previewIdx, mazes.length - 1);
-      const maze = mazes[idx];
-      if (!maze || maze.length !== size) return;
-      renderSingle(canvasRef.current, { title, maze, size, mode, diffLabel: label, copyNum: idx + 1, total: copies, seed: seed + idx * 7919 });
-    } else {
-      const pages = Math.ceil(copies / 2);
-      const pg = Math.min(previewIdx, pages - 1);
-      const iA = pg * 2, iB = pg * 2 + 1;
-      const mazeA = mazes[iA]; if (!mazeA || mazeA.length !== size) return;
-      renderDouble(canvasRef.current, { title, mazeA, mazeB: mazes[iB] || null, size, mode, diffLabel: label, numA: iA + 1, numB: iB + 1, total: copies, seedA: seed + iA * 7919, seedB: seed + iB * 7919 });
+  // Resize handler for mobile/desktop switch
+  window.addEventListener("resize",()=>{
+    const isMobile=window.innerWidth<740;
+    if(!isMobile&&body.classList.contains("collapsed")){
+      body.classList.remove("collapsed");ST.settingsOpen=true;
     }
-  }, [mazes, title, diff, mode, copies, previewIdx, layout]);
-
-  const regen = () => setSeed((Math.random() * 1e8) | 0);
-  const totalPages = layout === "double" ? Math.ceil(copies / 2) : copies;
-
-  const downloadPDF = async () => {
-    if (!pdfReady || !mazes.length) return;
-    setLoading(true);
-    try {
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ unit: "mm", format: "a4" });
-      const { size, label } = DIFFS[diff];
-      if (layout === "single") {
-        mazes.forEach((maze, i) => {
-          if (i > 0) doc.addPage();
-          const c = document.createElement("canvas");
-          renderSingle(c, { title, maze, size, mode, diffLabel: label, copyNum: i + 1, total: copies, seed: seed + i * 7919 });
-          doc.addImage(c.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, 210, 297);
-        });
-      } else {
-        for (let p = 0; p < totalPages; p++) {
-          if (p > 0) doc.addPage();
-          const iA = p * 2, iB = p * 2 + 1;
-          const c = document.createElement("canvas");
-          renderDouble(c, { title, mazeA: mazes[iA], mazeB: mazes[iB] || null, size, mode, diffLabel: label, numA: iA + 1, numB: iB + 1, total: copies, seedA: seed + iA * 7919, seedB: seed + iB * 7919 });
-          doc.addImage(c.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, 210, 297);
-        }
-      }
-      doc.save(`${title}_${MODES[mode].shortLabel}_${layout === "double" ? "雙圖_" : ""}${copies}份.pdf`);
-    } finally { setLoading(false); }
-  };
-
-  const mc = MODES[mode].primary, ms = MODES[mode].secondary;
-  const card = { background: "#fff", borderRadius: isMobile ? 14 : 18, padding: isMobile ? 16 : 22, boxShadow: "0 4px 24px rgba(80,80,160,0.09)", marginBottom: 12 };
-
-  const OptionRow = ({ selected, onClick, color, label, sub }) => (
-    <div onClick={onClick} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, marginBottom: 5, cursor: "pointer", background: selected ? rgba(color, 0.09) : "#f7f7f7", border: `1.5px solid ${selected ? color : "transparent"}`, transition: "all 0.17s", minHeight: 44 }}>
-      <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2.5px solid ${selected ? color : "#ccc"}`, background: selected ? color : "#fff", flexShrink: 0, transition: "all 0.17s" }} />
-      <div>
-        <div style={{ fontSize: 13, fontWeight: selected ? "bold" : "normal", color: selected ? color : "#444" }}>{label}</div>
-        {sub && <div style={{ fontSize: 10, color: "#999", marginTop: 1 }}>{sub}</div>}
-      </div>
-    </div>
-  );
-
-  return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(150deg,#f0f4ff 0%,#faf0ff 50%,#f0fff8 100%)", fontFamily: F, padding: isMobile ? "12px 10px" : "22px 16px" }}>
-      <div style={{ maxWidth: 1060, margin: "0 auto" }}>
-
-        {/* App Header */}
-        <div style={{ textAlign: "center", marginBottom: isMobile ? 16 : 24 }}>
-          <div style={{ fontSize: isMobile ? 34 : 42, marginBottom: 3 }}>🗺️</div>
-          <h1 style={{ margin: 0, fontSize: isMobile ? 20 : 27, fontWeight: "bold", background: `linear-gradient(135deg,${mc},${ms})`, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
-            路徑規劃與空間推理
-          </h1>
-          <p style={{ margin: "5px 0 2px", color: "#8b7ec8", fontSize: isMobile ? 11 : 13 }}>認知教案生成器　｜　適合長輩與兒童</p>
-          <p style={{ margin: 0, color: "#a084c8", fontSize: isMobile ? 10 : 12, fontWeight: "bold" }}>{CREDIT}</p>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "308px 1fr", gap: isMobile ? 10 : 18, alignItems: "start" }}>
-
-          {/* ── Settings ── */}
-          <div style={{ order: isMobile ? 1 : 0 }}>
-
-            {isMobile && (
-              <button onClick={() => setSO(o => !o)} style={{ width: "100%", padding: "13px", borderRadius: 12, border: `2px solid ${mc}`, background: settingsOpen ? mc : "#fff", color: settingsOpen ? "#fff" : mc, fontSize: 14, fontWeight: "bold", cursor: "pointer", marginBottom: 10, fontFamily: F }}>
-                {settingsOpen ? "▲ 收起設定" : "▼ 展開設定"}
-              </button>
-            )}
-
-            {(!isMobile || settingsOpen) && <>
-              <div style={card}>
-                <div style={{ fontWeight: "bold", fontSize: 15, color: "#3d3d6b", marginBottom: 14 }}>⚙️ 教案設定</div>
-
-                {/* Title */}
-                <div style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 12, color: "#666", fontWeight: "bold", marginBottom: 5 }}>📝 教案標題</div>
-                  <input value={title} onChange={e => setTitle(e.target.value)}
-                    style={{ width: "100%", padding: "10px 12px", borderRadius: 9, border: "1.5px solid #e0ddf5", fontSize: 13, outline: "none", boxSizing: "border-box", fontFamily: F }}
-                    onFocus={e => e.target.style.borderColor = mc} onBlur={e => e.target.style.borderColor = "#e0ddf5"} />
-                </div>
-
-                {/* Layout */}
-                <div style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 12, color: "#666", fontWeight: "bold", marginBottom: 7 }}>📄 版面配置</div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    {[{ k: "single", l: "📄 單圖版", s: "每頁一張迷宮" }, { k: "double", l: "📋 雙圖版", s: "每頁兩張迷宮" }].map(({ k, l, s }) => (
-                      <div key={k} onClick={() => { setLayout(k); setPrev(0); }} style={{ flex: 1, padding: "10px 6px", borderRadius: 10, cursor: "pointer", textAlign: "center", background: layout === k ? rgba(mc, 0.1) : "#f7f7f7", border: `1.5px solid ${layout === k ? mc : "transparent"}`, transition: "all 0.17s", minHeight: 52, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                        <div style={{ fontSize: 13, fontWeight: layout === k ? "bold" : "normal", color: layout === k ? mc : "#444" }}>{l}</div>
-                        <div style={{ fontSize: 10, color: "#999", marginTop: 2 }}>{s}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Mode */}
-                <div style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 12, color: "#666", fontWeight: "bold", marginBottom: 7 }}>🎮 玩法模式</div>
-                  {Object.entries(MODES).map(([key, { label, desc, tag, primary }]) => (
-                    <div key={key} onClick={() => setMode(key)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderRadius: 10, marginBottom: 5, cursor: "pointer", background: mode === key ? rgba(primary, 0.09) : "#f7f7f7", border: `1.5px solid ${mode === key ? primary : "transparent"}`, transition: "all 0.17s", minHeight: 44 }}>
-                      <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2.5px solid ${mode === key ? primary : "#ccc"}`, background: mode === key ? primary : "#fff", flexShrink: 0, transition: "all 0.17s" }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <span style={{ fontSize: 13, fontWeight: mode === key ? "bold" : "normal", color: mode === key ? primary : "#444" }}>{label}</span>
-                          <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 10, background: rgba(primary, 0.15), color: primary, fontWeight: "bold" }}>{tag}</span>
-                        </div>
-                        <div style={{ fontSize: 10, color: "#999" }}>{desc}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Difficulty */}
-                <div style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 12, color: "#666", fontWeight: "bold", marginBottom: 7 }}>🎯 難易度</div>
-                  {Object.entries(DIFFS).map(([key, { label, hint }]) => (
-                    <OptionRow key={key} selected={diff === key} onClick={() => setDiff(key)} color={mc} label={label} sub={hint} />
-                  ))}
-                </div>
-
-                {/* Copies */}
-                <div>
-                  <div style={{ fontSize: 12, color: "#666", fontWeight: "bold", marginBottom: 8 }}>
-                    📋 份數 <span style={{ color: "#bbb", fontWeight: "normal" }}>（最多10份）</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                    <button onClick={() => setCopies(c => Math.max(1, c - 1))} style={{ width: 42, height: 42, borderRadius: "50%", border: "none", background: rgba(mc, 0.12), color: mc, cursor: "pointer", fontSize: 22, fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center" }}>−</button>
-                    <div style={{ textAlign: "center", minWidth: 44 }}>
-                      <div style={{ fontSize: 28, fontWeight: "bold", color: mc, lineHeight: 1 }}>{copies}</div>
-                      <div style={{ fontSize: 10, color: "#aaa" }}>份</div>
-                    </div>
-                    <button onClick={() => setCopies(c => Math.min(10, c + 1))} style={{ width: 42, height: 42, borderRadius: "50%", border: "none", background: rgba(mc, 0.12), color: mc, cursor: "pointer", fontSize: 22, fontWeight: "bold", display: "flex", alignItems: "center", justifyContent: "center" }}>+</button>
-                    <div style={{ fontSize: 11, color: "#777", lineHeight: 1.4 }}>
-                      → <strong>{totalPages}</strong> 頁 PDF<br />
-                      <span style={{ color: "#aaa" }}>{layout === "double" ? "（每頁2人）" : "（每頁1人）"}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Legend */}
-              <div style={{ ...card, padding: "12px 18px" }}>
-                <div style={{ fontSize: 12, fontWeight: "bold", color: "#555", marginBottom: 8 }}>🔑 圖例說明</div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {[
-                    { bg: mode === "reverse" ? "#c0392b" : "#27ae60", txt: mode === "reverse" ? "終" : "起", lbl: "起始點" },
-                    { bg: mode === "reverse" ? "#27ae60" : "#c0392b", txt: mode === "reverse" ? "起" : "終", lbl: "終點" },
-                    ...(mode === "stars" ? [{ star: true, lbl: "要收集的星星" }] : []),
-                    ...(mode === "waypoints" ? [{ bg: WP_COLORS[0], txt: "①", lbl: "依序路標" }] : []),
-                    ...(mode === "forbidden" ? [{ cross: true, lbl: "禁忌格（不可踩）" }] : []),
-                  ].map((item, i) => (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      {item.star ? (
-                        <svg width="20" height="20" viewBox="-12 -12 24 24"><polygon points={Array.from({ length: 10 }, (_, j) => { const a = (j * Math.PI / 5) - Math.PI / 2; const r2 = j % 2 === 0 ? 10 : 4.2; return `${Math.cos(a) * r2},${Math.sin(a) * r2}`; }).join(" ")} fill="#f1c40f" stroke="rgba(0,0,0,0.2)" strokeWidth="0.8" /></svg>
-                      ) : item.cross ? (
-                        <div style={{ width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", color: "#e74c3c", fontSize: 18, fontWeight: "bold" }}>✖</div>
-                      ) : (
-                        <div style={{ width: 22, height: 22, borderRadius: "50%", background: item.bg, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 10, fontWeight: "bold" }}>{item.txt}</div>
-                      )}
-                      <span style={{ fontSize: 11, color: "#555" }}>{item.lbl}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Action buttons */}
-              <button onClick={regen} style={{ width: "100%", padding: "13px", borderRadius: 12, border: `2px solid ${mc}`, background: "#fff", color: mc, fontSize: 14, fontWeight: "bold", cursor: "pointer", marginBottom: 8, fontFamily: F, minHeight: 48 }}>
-                🔄 重新生成迷宮
-              </button>
-              <button onClick={downloadPDF} disabled={!pdfReady || loading} style={{ width: "100%", padding: "15px", borderRadius: 12, border: "none", background: (!pdfReady || loading) ? "#ccc" : `linear-gradient(135deg,${mc},${ms})`, color: "#fff", fontSize: 15, fontWeight: "bold", cursor: (pdfReady && !loading) ? "pointer" : "not-allowed", fontFamily: F, minHeight: 52, boxShadow: (pdfReady && !loading) ? `0 4px 16px ${rgba(mc, 0.38)}` : "none", transition: "all 0.2s" }}>
-                {loading ? "⏳ 生成中..." : !pdfReady ? "⏳ 載入中..." : `📥 下載 PDF（${totalPages} 頁）`}
-              </button>
-            </>}
-          </div>
-
-          {/* ── Preview ── */}
-          <div style={{ ...card, order: isMobile ? 0 : 1 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 6 }}>
-              <div style={{ fontWeight: "bold", fontSize: 15, color: "#3d3d6b" }}>👁️ 教案預覽</div>
-              {totalPages > 1 && (
-                <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 11, color: "#888" }}>第</span>
-                  {Array.from({ length: totalPages }, (_, i) => (
-                    <button key={i} onClick={() => setPrev(i)} style={{ width: 30, height: 30, borderRadius: 8, border: "none", background: previewIdx === i ? mc : rgba(mc, 0.12), color: previewIdx === i ? "#fff" : mc, fontWeight: "bold", cursor: "pointer", fontSize: 13, transition: "all 0.17s" }}>{i + 1}</button>
-                  ))}
-                  <span style={{ fontSize: 11, color: "#888" }}>頁</span>
-                </div>
-              )}
-            </div>
-
-            <div style={{ borderRadius: 10, overflow: "hidden", border: "1px solid #eee", boxShadow: "inset 0 2px 8px rgba(0,0,0,0.03)" }}>
-              <canvas ref={canvasRef} style={{ width: "100%", display: "block" }} />
-            </div>
-
-            <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-              <span style={{ fontSize: 11, color: "#888" }}>📐 {DIFFS[diff].hint}　｜　{layout === "double" ? `雙圖版 ${totalPages} 頁` : "每份迷宮各不同"}</span>
-              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                {Object.entries(MODES).map(([key, { label, primary }]) => (
-                  <span key={key} onClick={() => setMode(key)} style={{ padding: "3px 8px", borderRadius: 20, fontSize: 10, cursor: "pointer", background: mode === key ? primary : rgba(primary, 0.12), color: mode === key ? "#fff" : primary, fontWeight: "bold", transition: "all 0.17s", whiteSpace: "nowrap" }}>{label}</span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+  });
+});
+</script>
+</body>
+</html>
